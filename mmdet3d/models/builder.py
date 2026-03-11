@@ -1,8 +1,14 @@
 import warnings
 
+from mmcv.utils import Registry, build_from_cfg
 from mmdet.models.builder import (BACKBONES, DETECTORS, HEADS, LOSSES, NECKS,
-                                  ROI_EXTRACTORS, SHARED_HEADS, build)
+                                  ROI_EXTRACTORS, SHARED_HEADS)
 from .registry import FUSION_LAYERS, MIDDLE_ENCODERS, VOXEL_ENCODERS
+
+
+def build(cfg, registry, default_args=None):
+    """Compatibility wrapper for mmdet3d build."""
+    return build_from_cfg(cfg, registry, default_args)
 
 
 def build_backbone(cfg):

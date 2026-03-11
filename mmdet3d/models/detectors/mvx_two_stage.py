@@ -75,7 +75,7 @@ class MVXTwoStageDetector(Base3DDetector):
 
     def init_weights(self, pretrained=None):
         """Initialize model weights."""
-        super(MVXTwoStageDetector, self).init_weights(pretrained)
+        super(MVXTwoStageDetector, self).init_weights()
         if pretrained is None:
             img_pretrained = None
             pts_pretrained = None
