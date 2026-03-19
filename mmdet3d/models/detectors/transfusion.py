@@ -1,7 +1,7 @@
 import mmcv
 import torch
 from mmcv.parallel import DataContainer as DC
-from mmcv.runner import force_fp32
+from mmcv.runner import auto_fp16, force_fp32
 from os import path as osp
 from torch import nn as nn
 from torch.nn import functional as F
@@ -46,7 +46,7 @@ class TransFusionDetector(MVXTwoStageDetector):
                 img_meta.update(input_shape=input_shape)
 
             if img.dim() == 5 and img.size(0) == 1:
-                img.squeeze_(0)
+                img = img.squeeze(0)
             elif img.dim() == 5 and img.size(0) > 1:
                 B, N, C, H, W = img.size()
                 img = img.view(B * N, C, H, W)
@@ -71,7 +71,8 @@ class TransFusionDetector(MVXTwoStageDetector):
             x = self.pts_neck(x)
         return x
 
-    @torch.no_grad()
+    # Keep voxelization on the autograd path so injected point gradients can
+    # flow back through differentiable hard voxelization when enabled.
     @force_fp32()
     def voxelize(self, points):
         """Apply dynamic voxelization to points.
@@ -97,6 +98,64 @@ class TransFusionDetector(MVXTwoStageDetector):
             coors_batch.append(coor_pad)
         coors_batch = torch.cat(coors_batch, dim=0)
         return voxels, num_points, coors_batch
+
+    @auto_fp16(apply_to=('img', 'points'))
+    def forward_loss_and_results(self,
+                                 points=None,
+                                 img_metas=None,
+                                 gt_bboxes_3d=None,
+                                 gt_labels_3d=None,
+                                 gt_labels=None,
+                                 gt_bboxes=None,
+                                 img=None,
+                                 proposals=None,
+                                 gt_bboxes_ignore=None,
+                                 rescale=False):
+        """Run a single detector forward and return both losses and results.
+
+        Attack-time optimization needs a differentiable training loss and an
+        inference-style detection result for scoring. Reusing one shared
+        feature/head forward avoids a second full detector forward and lowers
+        peak memory usage compared with separate train/test passes.
+        """
+        img_feats, pts_feats = self.extract_feat(
+            points, img=img, img_metas=img_metas)
+
+        losses = dict()
+        bbox_list = [dict() for _ in range(len(img_metas))]
+
+        if pts_feats and self.with_pts_bbox:
+            outs = self.pts_bbox_head(pts_feats, img_feats, img_metas)
+            if gt_bboxes_3d is not None and gt_labels_3d is not None:
+                loss_inputs = [gt_bboxes_3d, gt_labels_3d, outs]
+                losses.update(self.pts_bbox_head.loss(*loss_inputs))
+            with torch.no_grad():
+                bbox_pts = self.pts_bbox_head.get_bboxes(
+                    outs, img_metas, rescale=rescale)
+                bbox_pts = [
+                    bbox3d2result(bboxes, scores, labels)
+                    for bboxes, scores, labels in bbox_pts
+                ]
+            for result_dict, pts_bbox in zip(bbox_list, bbox_pts):
+                result_dict['pts_bbox'] = pts_bbox
+            del outs
+
+        if img_feats and self.with_img_bbox:
+            losses_img = self.forward_img_train(
+                img_feats,
+                img_metas=img_metas,
+                gt_bboxes=gt_bboxes,
+                gt_labels=gt_labels,
+                gt_bboxes_ignore=gt_bboxes_ignore,
+                proposals=proposals)
+            losses.update(losses_img)
+            with torch.no_grad():
+                bbox_img = self.simple_test_img(
+                    img_feats, img_metas, proposals=proposals, rescale=rescale)
+            for result_dict, img_bbox in zip(bbox_list, bbox_img):
+                result_dict['img_bbox'] = img_bbox
+
+        return losses, bbox_list
 
     def forward_train(self,
                       points=None,

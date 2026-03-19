@@ -4,6 +4,7 @@ from torch import nn
 from torch.autograd import Function
 from torch.nn.modules.utils import _pair
 
+from .diff_voxelize import differentiable_hard_voxelize
 from .voxel_layer import dynamic_voxelize, hard_voxelize
 
 
@@ -67,7 +68,8 @@ class Voxelization(nn.Module):
                  voxel_size,
                  point_cloud_range,
                  max_num_points,
-                 max_voxels=20000):
+                 max_voxels=20000,
+                 differentiable=False):
         super(Voxelization, self).__init__()
         """
         Args:
@@ -85,6 +87,7 @@ class Voxelization(nn.Module):
             self.max_voxels = max_voxels
         else:
             self.max_voxels = _pair(max_voxels)
+        self.differentiable = bool(differentiable)
 
         point_cloud_range = torch.tensor(
             point_cloud_range, dtype=torch.float32)
@@ -109,6 +112,15 @@ class Voxelization(nn.Module):
         else:
             max_voxels = self.max_voxels[1]
 
+        if self.differentiable and self.max_num_points > 0 and max_voxels > 0:
+            return differentiable_hard_voxelize(
+                input,
+                self.voxel_size,
+                self.point_cloud_range,
+                self.max_num_points,
+                max_voxels,
+            )
+
         return voxelization(input, self.voxel_size, self.point_cloud_range,
                             self.max_num_points, max_voxels)
 
@@ -118,5 +130,6 @@ class Voxelization(nn.Module):
         tmpstr += ', point_cloud_range=' + str(self.point_cloud_range)
         tmpstr += ', max_num_points=' + str(self.max_num_points)
         tmpstr += ', max_voxels=' + str(self.max_voxels)
+        tmpstr += ', differentiable=' + str(self.differentiable)
         tmpstr += ')'
         return tmpstr

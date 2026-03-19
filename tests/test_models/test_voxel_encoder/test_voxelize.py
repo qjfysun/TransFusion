@@ -81,3 +81,45 @@ def test_voxelization():
         assert np.all(
             points[indices] == expected_coors[i][:num_points_current_voxel])
         assert num_points_current_voxel == expected_num_points_per_voxel[i]
+
+
+def test_differentiable_hard_voxelization_backward():
+    points = torch.tensor(
+        [
+            [0.10, 0.10, 0.10, 1.0],
+            [0.20, 0.10, 0.10, 2.0],
+            [1.10, 0.10, 0.10, 3.0],
+        ],
+        dtype=torch.float32,
+        requires_grad=True,
+    )
+    voxel_size = [1.0, 1.0, 1.0]
+    point_cloud_range = [0.0, 0.0, 0.0, 4.0, 4.0, 4.0]
+
+    hard_voxelization = Voxelization(
+        voxel_size,
+        point_cloud_range,
+        max_num_points=5,
+        max_voxels=10,
+    )
+    diff_voxelization = Voxelization(
+        voxel_size,
+        point_cloud_range,
+        max_num_points=5,
+        max_voxels=10,
+        differentiable=True,
+    )
+
+    ref_voxels, ref_coors, ref_num_points = hard_voxelization(points.detach())
+    voxels, coors, num_points = diff_voxelization(points)
+
+    assert torch.equal(coors, ref_coors)
+    assert torch.equal(num_points, ref_num_points)
+    assert torch.allclose(voxels.detach(), ref_voxels)
+
+    loss = voxels.sum()
+    loss.backward()
+
+    assert points.grad is not None
+    assert torch.isfinite(points.grad).all()
+    assert points.grad.abs().sum().item() > 0

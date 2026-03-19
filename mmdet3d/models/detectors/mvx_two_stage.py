@@ -86,9 +86,15 @@ class MVXTwoStageDetector(Base3DDetector):
             raise ValueError(
                 f'pretrained should be a dict, got {type(pretrained)}')
         if self.with_img_backbone:
-            self.img_backbone.init_weights(pretrained=img_pretrained)
+            if img_pretrained is not None:
+                self.img_backbone.init_weights(pretrained=img_pretrained)
+            else:
+                self.img_backbone.init_weights()
         if self.with_pts_backbone:
-            self.pts_backbone.init_weights(pretrained=pts_pretrained)
+            if pts_pretrained is not None:
+                self.pts_backbone.init_weights(pretrained=pts_pretrained)
+            else:
+                self.pts_backbone.init_weights()
         if self.with_img_neck:
             if isinstance(self.img_neck, nn.Sequential):
                 for m in self.img_neck:
